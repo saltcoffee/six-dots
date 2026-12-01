@@ -22,7 +22,7 @@ vi.mock('obsidian', async () => {
   class TFolder { children: TFile[] = []; }
   class MarkdownView { file: TFile | null = null; data = ''; getMode() { return 'source'; } }
   return {
-    TFile, TFolder, MarkdownView, PluginSettingTab: class {}, Setting: class {},
+    TFile, TFolder, MarkdownView, Platform: { isMobile: false }, PluginSettingTab: class {}, Setting: class {}, AbstractInputSuggest: class {},
     Notice: class { constructor(message: string | { text: string }) { ui.notices.push(typeof message === 'string' ? message : message.text); } },
     editorInfoField: StateField.define({ create: () => new MarkdownView(), update: value => value }),
   };
@@ -126,6 +126,40 @@ describe('localized quote conversion feedback', () => {
     expect(refused.view.state.doc.toString()).toBe('> - nested');
     expect(ui.notices).toEqual([rejection]);
     expect(announce).toHaveBeenLastCalledWith(rejection);
+  });
+
+  it.each([
+    ['en', 'Callout converted to plain text.', 'Only callouts without a custom title, fold marker, or leading blank quote line can be unwrapped.'],
+    ['zh-CN', '已将标注转为普通文本。', '仅不含自定义标题、折叠标记和首行空引用的标准标注可以转换。'],
+  ])('reports calloutUnwrapped and calloutHeader in %s', (language, success, rejection) => {
+    const announce = vi.fn();
+    const accepted = setup('> [!note]\n> 正文 **text**', language);
+    accepted.actions.convert(accepted.view as unknown as EditorView, accepted.target, 'paragraph', announce);
+    expect(accepted.view.state.doc.toString()).toBe('正文 **text**');
+    expect(ui.notices).toEqual([success]);
+    expect(announce).toHaveBeenLastCalledWith(success);
+
+    const refused = setup('> [!note] Custom\n> body', language);
+    refused.actions.convert(refused.view as unknown as EditorView, refused.target, 'paragraph', announce);
+    expect(refused.view.state.doc.toString()).toBe('> [!note] Custom\n> body');
+    expect(ui.notices).toEqual([rejection]);
+    expect(announce).toHaveBeenLastCalledWith(rejection);
+  });
+
+  it('duplicates and removes blocks via Actions while refusing blocks with IDs on duplicate', () => {
+    const host = setup('Alpha\n\nBeta');
+    host.actions.duplicate(host.view as unknown as EditorView, host.target);
+    expect(host.view.state.doc.toString()).toBe('Alpha\n\nAlpha\n\nBeta');
+
+    const secondSnap = parseSnapshot(host.view.state.doc.toString());
+    const secondTarget = targetFor(host.view as unknown as EditorView, secondSnap.roots[0]!, secondSnap)!;
+    host.actions.remove(host.view as unknown as EditorView, secondTarget);
+    expect(host.view.state.doc.toString()).toBe('Alpha\n\nBeta');
+
+    const withId = setup('Tagged ^id');
+    withId.actions.duplicate(withId.view as unknown as EditorView, withId.target);
+    expect(withId.view.state.doc.toString()).toBe('Tagged ^id');
+    expect(ui.notices.at(-1)).toBe('duplicateHasIds');
   });
 });
 

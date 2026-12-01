@@ -15,6 +15,8 @@ export interface ListMarker {
   readonly task: string | null;
   /** First direct paragraph/task; null when the item starts with another block. */
   readonly textRange: Span | null;
+  /** Shape of direct non-ListMark children in the item. */
+  readonly contentShape?: 'empty' | 'single-text' | 'children';
 }
 export interface Block extends Span {
   readonly kind: BlockKind;
@@ -42,8 +44,21 @@ export interface Snapshot {
   readonly frontmatterEnd: number;
   readonly headings: readonly Heading[];
 }
-export interface Plan { readonly edits: readonly Edit[]; readonly cursor: number; readonly createdId?: string; readonly quoteEscapes?: readonly number[] }
-export type Reason = 'unsupported' | 'hasIds' | 'hasAnchors' | 'customTask' | 'singleLine' | 'simpleQuoteOnly' | 'unsafe' | 'noSibling'
+export interface Piece {
+  readonly before: Span;
+  readonly after: Span;
+  readonly edits?: readonly Edit[];
+}
+export interface Plan {
+  readonly edits: readonly Edit[];
+  readonly cursor: number;
+  readonly createdId?: string;
+  readonly quoteEscapes?: readonly number[];
+  readonly op?: 'duplicate' | 'delete';
+  readonly preservedItems?: readonly Piece[];
+}
+export type Reason = 'unsupported' | 'hasIds' | 'duplicateHasIds' | 'hasAnchors' | 'customTask' | 'singleLine' | 'simpleQuoteOnly' | 'unsafe' | 'noSibling'
+  | 'calloutHeader' | 'calloutBodyHeader' | 'nestedListItem' | 'listItemChildren' | 'listItemEmpty' | 'listItemIndent'
   | 'sectionTitles' | 'sectionIds' | 'sectionAnchors' | 'sectionBoundary' | 'sectionNoSibling' | 'sectionFold' | 'hiddenCursor' | 'sectionSelection'
   | 'rangeEmpty' | 'rangeSingle' | 'rangeMixedGroups' | 'rangeProtected' | 'rangeNoSibling' | 'rangeSelection' | 'rangeSelectionRoundTrip' | 'rangeExpired' | 'rangeNumbering';
 export class BlockError extends Error {

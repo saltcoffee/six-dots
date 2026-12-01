@@ -8,7 +8,7 @@ import { translator } from '../src/i18n';
 
 interface ToggleMock { value: boolean; change?: (v: boolean) => void; setValue(v: boolean): ToggleMock; onChange(fn: (v: boolean) => void): ToggleMock }
 interface DropdownMock { options: Record<string, string>; value: string; disabled: boolean; change?: (v: string) => void; addOptions(o: Record<string, string>): DropdownMock; setValue(v: string): DropdownMock; setDisabled(d: boolean): DropdownMock; onChange(fn: (v: string) => void): DropdownMock }
-interface TextMock { value: string; change?: (v: string) => void; setValue(v: string): TextMock; onChange(fn: (v: string) => void): TextMock }
+interface TextMock { value: string; inputEl: HTMLInputElement; change?: (v: string) => void; setValue(v: string): TextMock; onChange(fn: (v: string) => void): TextMock }
 interface SettingRow {
   name: string;
   desc: string;
@@ -17,7 +17,7 @@ interface SettingRow {
   texts: TextMock[];
 }
 
-const ui = vi.hoisted(() => ({ rows: [] as SettingRow[], notices: [] as string[] }));
+const ui = vi.hoisted(() => ({ rows: [] as SettingRow[], notices: [] as string[], suggests: [] as { closed: boolean; close: () => void }[] }));
 
 vi.mock('obsidian', () => {
   class SettingMock {
@@ -53,6 +53,7 @@ vi.mock('obsidian', () => {
     addText(cb: (c: TextMock) => void) {
       const control: TextMock = {
         value: '',
+        inputEl: {} as HTMLInputElement,
         setValue(v) { this.value = v; return this; },
         onChange(fn) { this.change = fn; return this; },
       };
@@ -64,12 +65,20 @@ vi.mock('obsidian', () => {
   class PluginSettingTabMock {
     containerEl = { rows: [] as SettingRow[], empty() { this.rows = []; } };
     constructor(public app: unknown, public plugin: unknown) {}
+    hide() {}
+  }
+  class AbstractInputSuggestMock {
+    closed = false;
+    constructor(public app: unknown, public inputEl: unknown) { ui.suggests.push(this); }
+    setValue() {}
+    close() { this.closed = true; }
   }
   return {
     Platform: { isMobile: false },
     Notice: class { constructor(message: string) { ui.notices.push(message); } },
     Setting: SettingMock,
     PluginSettingTab: PluginSettingTabMock,
+    AbstractInputSuggest: AbstractInputSuggestMock,
   };
 });
 
@@ -77,6 +86,7 @@ beforeEach(() => {
   Platform.isMobile = false;
   ui.rows = [];
   ui.notices = [];
+  ui.suggests = [];
 });
 
 function createTab(initial: Partial<Settings> = {}, language = 'en', saveImpl?: () => Promise<void>) {
@@ -135,6 +145,11 @@ describe('settings decoding and dual-version tab', () => {
 
     tab.display();
     expect(container.rows).toHaveLength(4);
+    expect(ui.suggests).toHaveLength(2);
+    expect(ui.suggests[0]!.closed).toBe(true);
+    expect(ui.suggests[1]!.closed).toBe(false);
+    tab.hide();
+    expect(ui.suggests[1]!.closed).toBe(true);
     expect(save).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
   });

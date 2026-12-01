@@ -8,18 +8,46 @@ import { editorInfoField } from 'obsidian';
 import type { App } from 'obsidian';
 import { parseSnapshot } from '../src/editor/markdown';
 import { SnapshotCache } from '../src/editor/snapshot-cache';
+import { moveBy } from '../src/domain/move';
+import { targetFor } from '../src/editor/context';
 import { readFolds, sectionHistory } from '../src/editor/section-folds';
 import { sectionPeerFilter } from '../src/editor/section-peers';
 import { Moves } from '../src/obsidian/moves';
 
-const ui = vi.hoisted(() => ({ dialogs: [] as { submit: () => void; ready: boolean; message: string; close: () => void }[] }));
+const ui = vi.hoisted(() => ({
+  dialogs: [] as { submit: () => void; ready: boolean; message: string; close: () => void }[],
+  sectionDialogs: [] as { submit: () => void; ready: boolean; message: string; close: () => void }[],
+  progresses: [] as { message: string; close: () => void }[],
+}));
 vi.mock('obsidian', async () => {
   const { StateField } = await import('@codemirror/state');
   class MarkdownView { file = { path: 'Test.md' }; getMode() { return 'source'; } }
   return { MarkdownView, Platform: { isMobile: false },
+    stripHeading: (s: string) => s, stripHeadingForLink: (s: string) => s,
+    resolveSubpath: (cache: { headings: unknown[] }) => ({ type: 'heading', current: cache.headings[0] }),
     editorInfoField: StateField.define({ create: () => new MarkdownView(), update: value => value }) };
 });
-vi.mock('../src/ui/section-move-modal', () => ({ SectionMoveModal: class {}, MoveProgress: class {} }));
+vi.mock('../src/ui/section-move-modal', () => ({
+  SectionMoveModal: class {
+    onDismiss = () => undefined;
+    dialog: typeof ui.sectionDialogs[number];
+    constructor(_app: unknown, _t: unknown, _snapshot: unknown, _move: unknown, _hidden: unknown, submit: () => void) {
+      this.dialog = { submit, ready: false, message: '', close: () => this.close() }; ui.sectionDialogs.push(this.dialog);
+    }
+    open() {}
+    ready() { this.dialog.ready = true; }
+    expire(message: string) { this.dialog.ready = false; this.dialog.message = message; }
+    close() { this.onDismiss(); }
+  },
+  MoveProgress: class {
+    entry: typeof ui.progresses[number];
+    constructor() {
+      this.entry = { message: '', close: () => this.close() }; ui.progresses.push(this.entry);
+    }
+    expire(message: string) { this.entry.message = message; }
+    close() {}
+  },
+}));
 vi.mock('../src/ui/range-move-modal', () => ({
   RangeMoveModal: class {
     onDismiss = () => undefined;
@@ -34,7 +62,7 @@ vi.mock('../src/ui/range-move-modal', () => ({
   },
 }));
 
-beforeEach(() => { vi.useFakeTimers(); ui.dialogs = []; });
+beforeEach(() => { vi.useFakeTimers(); ui.dialogs = []; ui.sectionDialogs = []; ui.progresses = []; });
 afterEach(() => vi.useRealTimers());
 
 const doc = 'Alpha.\n\nBravo.\n\nCharlie.\n\nDelta.';
@@ -221,5 +249,72 @@ describe('multi-block preview lifecycle', () => {
     expect(host.moves.rangeReason(host.view, 1)).toBe('changed');
     toStringSpy.mockRestore();
     host.dispose();
+  });
+
+  it('dispatches consistent expiry messages across block, section, and range moves on expire() and rejected submit()', async () => {
+    const rangeHost = setup();
+    const rangeDialog = rangeHost.begin();
+    await vi.runAllTimersAsync();
+    rangeHost.update({ changes: { from: 0, insert: 'x' } });
+    expect(rangeDialog.message).toBe('rangeExpired');
+    rangeDialog.submit();
+    expect(rangeDialog.message).toBe('rangeExpired');
+    rangeHost.dispose();
+
+    const sectionText = '# First\nBody 1\n\n# Second\nBody 2';
+    const sectionHost = setup({ anchor: 2, head: 2 }, sectionText);
+    const secSnap = parseSnapshot(sectionText);
+    const secTarget = targetFor(sectionHost.view, secSnap.roots[0]!, secSnap)!;
+    sectionHost.moves.section(sectionHost.view, secTarget, 1);
+    const secDialog = ui.sectionDialogs.at(-1)!;
+    await vi.runAllTimersAsync();
+    sectionHost.update({ changes: { from: 0, insert: 'x' } });
+    expect(secDialog.message).toBe('sectionExpired');
+    sectionHost.dispose();
+
+    const blockHost = setup({ anchor: 2, head: 2 });
+    const blkSnap = parseSnapshot(doc);
+    const blkTarget = targetFor(blockHost.view, blkSnap.roots[0]!, blkSnap)!;
+    blockHost.moves.block(blockHost.view, blkTarget, moveBy(blkSnap, blkSnap.roots[0]!, 1)!);
+    const progress = ui.progresses.at(-1)!;
+    blockHost.update({ changes: { from: 0, insert: 'x' } });
+    expect(progress.message).toBe('changed');
+    blockHost.dispose();
+
+    // Verify rejected submit() notification parity across range, section, and block moves.
+    const rejectFilter = EditorState.transactionFilter.of(() => []);
+    const makeRejected = (text: string, selection: { anchor: number; head: number }) => {
+      const h = setup(selection, text);
+      h.raw.state = EditorState.create({
+        doc: text,
+        selection,
+        extensions: [editorInfoField, foldState, history(), sectionHistory, sectionPeerFilter, rejectFilter],
+      });
+      h.cache.adopt(parseSnapshot(text), h.raw.state.doc);
+      return h;
+    };
+
+    const rejRange = makeRejected(doc, { anchor: 2, head: 20 });
+    const rejRangeDialog = rejRange.begin();
+    await vi.runAllTimersAsync();
+    rejRangeDialog.submit();
+    expect(rejRange.notify).toHaveBeenCalledWith('rangeExpired');
+    rejRange.dispose();
+
+    const rejSec = makeRejected(sectionText, { anchor: 2, head: 2 });
+    const rejSecSnap = parseSnapshot(sectionText);
+    rejSec.moves.section(rejSec.view, targetFor(rejSec.view, rejSecSnap.roots[0]!, rejSecSnap)!, 1);
+    const rejSecDialog = ui.sectionDialogs.at(-1)!;
+    await vi.runAllTimersAsync();
+    rejSecDialog.submit();
+    expect(rejSec.notify).toHaveBeenCalledWith('sectionExpired');
+    rejSec.dispose();
+
+    const rejBlk = makeRejected(doc, { anchor: 2, head: 2 });
+    const rejBlkSnap = parseSnapshot(doc);
+    rejBlk.moves.block(rejBlk.view, targetFor(rejBlk.view, rejBlkSnap.roots[0]!, rejBlkSnap)!, moveBy(rejBlkSnap, rejBlkSnap.roots[0]!, 1)!);
+    await vi.runAllTimersAsync();
+    expect(rejBlk.notify).toHaveBeenCalledWith('changed');
+    rejBlk.dispose();
   });
 });

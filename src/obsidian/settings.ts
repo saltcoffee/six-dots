@@ -2,6 +2,7 @@ import { PluginSettingTab, Setting, Notice, Platform } from 'obsidian';
 import type { App } from 'obsidian';
 import type { CalloutType } from '../domain/block';
 import type { Translate } from '../i18n';
+import { FolderSuggest } from '../ui/folder-suggest';
 
 export interface Settings {
   schemaVersion: number;
@@ -40,7 +41,12 @@ export interface DeclarativeSettingDefinition {
   render: (setting: Setting) => void;
 }
 export class SixDotsSettingsTab extends PluginSettingTab {
+  private suggest: FolderSuggest | null = null;
   constructor(app: App, private owner: SettingsOwner) { super(app, owner.plugin); }
+  private clearSuggest(): void {
+    this.suggest?.close();
+    this.suggest = null;
+  }
   private save(): void {
     const { t } = this.owner;
     this.owner.refresh();
@@ -82,18 +88,33 @@ export class SixDotsSettingsTab extends PluginSettingTab {
         desc: t('extractFolderHelp'),
         render: setting => {
           const { settings } = this.owner;
-          setting.addText(control => control.setValue(settings.folder).onChange(value => { settings.folder = value.trim(); this.save(); }));
+          this.clearSuggest();
+          const updateFolder = (value: string) => {
+            const next = value.trim();
+            if (settings.folder === next) return;
+            settings.folder = next;
+            this.save();
+          };
+          setting.addText(control => {
+            control.setValue(settings.folder).onChange(updateFolder);
+            this.suggest = new FolderSuggest(this.app, control.inputEl, updateFolder);
+          });
         },
       },
     ];
   }
   display(): void {
     const { containerEl } = this;
+    this.clearSuggest();
     containerEl.empty();
     for (const item of this.getSettingDefinitions()) {
       const setting = new Setting(containerEl).setName(item.name);
       if (item.desc) setting.setDesc(item.desc);
       item.render(setting);
     }
+  }
+  hide(): void {
+    this.clearSuggest();
+    super.hide?.();
   }
 }

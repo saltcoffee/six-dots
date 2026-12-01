@@ -202,7 +202,7 @@ export class Moves {
         if (result === 'applied') result = 'viewDiverged';
         if (this.alive) editor?.rebuild();
       }
-      if (result !== 'applied') this.host.notify(this.t(result === 'rejected' ? (job.kind === 'section' ? 'sectionExpired' : 'rangeExpired') : result));
+      if (result !== 'applied') this.host.notify(this.t(result === 'rejected' ? this.expiredMessage(job.kind) : result));
       else if (job.kind === 'section') this.host.notify(this.t('sectionMoved'));
       else if (job.kind === 'range') this.host.notify(this.t('rangeMoved'));
     } catch (error) { if (this.alive) editor?.rebuild(); this.host.error(error); }
@@ -234,9 +234,12 @@ export class Moves {
     return true;
   }
   contextChanged(): void { for (const job of this.jobs.values()) if (!job.consuming) this.expire(job); }
+  private expiredMessage(kind: Kind): Message {
+    return kind === 'section' ? 'sectionExpired' : kind === 'range' ? 'rangeExpired' : 'changed';
+  }
   private expire(job: Job): void {
     if (job.expired || this.jobs.get(job.view) !== job) return;
-    job.expired = true; job.preparation.cancel(); job.ui.expire(this.t('sectionExpired'));
+    job.expired = true; job.preparation.cancel(); job.ui.expire(this.t(this.expiredMessage(job.kind)));
   }
   private fail(job: Job, error: unknown): void {
     if (this.jobs.get(job.view) !== job || job.expired) return;
