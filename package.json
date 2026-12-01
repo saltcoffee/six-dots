@@ -22,7 +22,7 @@
     "fixtures": "node scripts/fixtures.mjs"
   },
   "dependencies": {
-    "@lezer/markdown": "^1.6.3"
+    "@lezer/markdown": "^1.8.2"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.10.1",
