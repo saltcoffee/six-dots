@@ -1,11 +1,12 @@
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { Platform, setIcon } from 'obsidian';
-import type { Menu, TFile } from 'obsidian';
+import type { TFile } from 'obsidian';
 import { atPosition, isTablePosition, siblingBlocks } from '../domain/block';
 import type { Block, Plan } from '../domain/block';
 import { move } from '../domain/move';
 import { Actions } from '../obsidian/actions';
+import type { MenuSession } from '../obsidian/actions';
 import { editable, targetFor, fileFor, inTable, tableFocused } from './context';
 import type { Target } from './context';
 import { SnapshotCache } from './snapshot-cache';
@@ -32,7 +33,7 @@ export class Controller {
   private preview: HTMLDivElement;
   private status: HTMLDivElement;
   private block: Block | null = null;
-  private menu: Menu | null = null;
+  private menu: MenuSession | null = null;
   private drag: Drag | null = null;
   private hideTimer: { timers: TimerHost; id: number } | null = null;
   private frame = 0;

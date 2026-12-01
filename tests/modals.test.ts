@@ -121,6 +121,7 @@ function collectTexts(node: FakeNode): string[] {
 vi.mock('obsidian', () => ({
   Platform: { isMobile: false },
   Setting: class {},
+  AbstractInputSuggest: class {},
   Modal: class {
     modalEl: FakeNode;
     contentEl: FakeNode;

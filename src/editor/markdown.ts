@@ -1,7 +1,7 @@
 import { parser, GFM } from '@lezer/markdown';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import type { Block, BlockId, BlockKind, ListMarker, Snapshot, Span } from '../domain/block';
-import { quotePrefixLength } from '../domain/convert';
+import { convert, isCalloutText, quotePrefixLength } from '../domain/convert';
 import type { Heading } from '../domain/section';
 import { headingFact } from './heading-facts';
 
@@ -118,8 +118,14 @@ export function plainParagraphs(text: string, escapes?: readonly number[]): read
   return inspectParagraphs(children(markdownParser.parse(text).topNode), text, signatures, false, new Set(escapes)) ? signatures : undefined;
 }
 
+export function hasFrontmatterOpening(text: string, from = 0): boolean {
+  const opening = /(?:\uFEFF)?---[ \t]*\r?\n/y;
+  opening.lastIndex = from;
+  return opening.test(text);
+}
+
 export function frontmatterEnd(text: string): number {
-  if (!/^(?:\uFEFF)?---[ \t]*\r?\n/.test(text)) return 0;
+  if (!hasFrontmatterOpening(text)) return 0;
   const end = /\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/g;
   end.lastIndex = text.indexOf('\n');
   const match = end.exec(text);
@@ -270,9 +276,11 @@ export function* snapshotSteps(text: string, tree?: Tree): Generator<void, Snaps
       const match = /^(\s*)([-+*]|\d{1,9}[.)])([ \t]+|$)(?:\[([^\]])\](?:[ \t]+|$))?/.exec(firstLine);
       if (!match) continue;
       const indent = match[1] ?? '', mark = match[2] ?? '', spacing = match[3] ?? '';
-      const content = children(item).find(child => child.name !== 'ListMark');
+      const nonMarks = children(item).filter(child => child.name !== 'ListMark');
+      const content = nonMarks[0];
       const textRange = content && ['Paragraph', 'Task'].includes(content.name) ? { from: content.from, to: contentEnd(text, content) } : null;
-      const marker: ListMarker = { indent, marker: mark, spacing, contentColumn: indent.length + mark.length + spacing.length, number: /^\d/.test(mark) ? Number.parseInt(mark) : null, task: match[4] ?? null, textRange };
+      const contentShape = nonMarks.length === 0 ? 'empty' : nonMarks.length === 1 && textRange ? 'single-text' : 'children';
+      const marker: ListMarker = { indent, marker: mark, spacing, contentColumn: indent.length + mark.length + spacing.length, number: /^\d/.test(mark) ? Number.parseInt(mark) : null, task: match[4] ?? null, textRange, contentShape };
       // A child list on the same source line shares its parent's marker. Never expose a partial range.
       const compact = content && ['BulletList', 'OrderedList'].includes(content.name) && lineStart(text, content.from) === lineStart(text, item.from);
       // Owned content is direct text/markers; descendant lists and gaps are never part of it.
@@ -308,7 +316,7 @@ export function* snapshotSteps(text: string, tree?: Tree): Generator<void, Snaps
     let kind: BlockKind = 'protected';
     if (node.name === 'Paragraph') kind = 'paragraph';
     if (/^ATXHeading[1-6]$/.test(node.name)) kind = 'heading';
-    if (node.name === 'Blockquote') kind = /^\s*>\s*\[![^\]]+\]/.test(source) ? 'callout' : 'quote';
+    if (node.name === 'Blockquote') kind = isCalloutText(source) ? 'callout' : 'quote';
     if (node.name === 'FencedCode' && node.getChildren('CodeMark').length === 2) kind = 'code';
     if (['BulletList', 'OrderedList'].includes(node.name)) kind = 'list';
     if (source.startsWith('$$') || /^\[\^[^\]]+\]:/.test(source) || /^\^[A-Za-z0-9-]+\s*$/.test(source) || definitions.some(span => span.from >= node.from && span.from < node.to) && kind !== 'list') kind = 'protected';
@@ -325,6 +333,62 @@ export function* snapshotSteps(text: string, tree?: Tree): Generator<void, Snaps
   // Children precede parents for hit testing, without changing their actual source ranges.
   blocks.sort((a, b) => (a.to - a.from) - (b.to - b.from));
   return { text, blocks, roots, ids, tableRanges, frontmatterEnd: fmEnd, headings };
+}
+
+export function listItemChildren(text: string, itemFrom: number): readonly { name: string; from: number; to: number }[] | null {
+  const fmEnd = frontmatterEnd(text);
+  const masked = fmEnd ? text.slice(0, fmEnd).replace(/[^\n\r]/g, ' ') + text.slice(fmEnd) : text;
+  const syntax = markdownParser.parse(masked);
+  let target: SyntaxNode | null = null;
+  syntax.iterate({
+    enter(node) {
+      if (node.name === 'ListItem' && lineStart(text, node.from) === itemFrom) {
+        target = node.node;
+        return false;
+      }
+    },
+  });
+  if (!target) return null;
+  return children(target)
+    .filter(child => child.name !== 'ListMark')
+    .map(child => ({ name: child.name, from: lineStart(text, child.from), to: contentEnd(text, child) }));
+}
+
+const VERBATIM_INLINE_NODES = new Set(['InlineCode', 'HTMLTag', 'InlineHTML', 'Comment', 'ProcessingInstruction']);
+
+export function verbatimInlineContents(text: string): readonly string[] {
+  const result: string[] = [];
+  markdownParser.parse(text).iterate({
+    enter(node) {
+      if (VERBATIM_INLINE_NODES.has(node.name)) {
+        result.push(`${node.name}:${text.slice(node.from, node.to)}`);
+        return false;
+      }
+    },
+  });
+  return result;
+}
+
+export function listItemVerbatimInlines(block: Block): readonly string[] {
+  const col = block.marker?.contentColumn ?? 0;
+  const pad = ' '.repeat(col);
+  return verbatimInlineContents(block.text).map(token =>
+    token.split('\n').map((line, i) => i > 0 && line.startsWith(pad) ? line.slice(col) : line).join('\n'),
+  );
+}
+
+export function sameVerbatimInlines(expected: readonly string[], actual: readonly string[]): boolean {
+  return expected.length === actual.length && expected.every((value, i) => value === actual[i]);
+}
+
+export function safeListItemToParagraph(block: Block, snapshot: Snapshot): boolean {
+  let plan;
+  try { plan = convert(block, 'paragraph', snapshot); }
+  catch { return false; }
+  if (!plan || plan.edits.length !== 1) return false;
+  const parsed = parseSnapshot(plan.edits[0]!.insert.trim());
+  if (parsed.roots.length !== 1 || parsed.roots[0]?.kind !== 'paragraph') return false;
+  return sameVerbatimInlines(listItemVerbatimInlines(block), verbatimInlineContents(parsed.roots[0].text));
 }
 
 export function excludedInlineRanges(text: string): readonly Span[] {

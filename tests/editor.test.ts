@@ -233,4 +233,59 @@ describe('real CM transactions with a minimal host boundary', () => {
     expect(view.state.doc.toString()).toBe('- sibling\n- - child one\n  - child two');
     expect(atPosition(parseSnapshot(view.state.doc.toString()), view.state.doc.toString().indexOf('child one'))).toBeNull();
   });
+
+  it.each([
+    { name: 'callout to quote', text: '> [!note]\n> body line', format: 'quote' as const, kind: 'callout' as const, caretIn: 'body', expected: '> body line' },
+    { name: 'callout to paragraph', text: '> [!tip]\n> para **bold**', format: 'paragraph' as const, kind: 'callout' as const, caretIn: 'para', expected: 'para **bold**' },
+    { name: 'sole list item to paragraph', text: '- only item', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'only', expected: 'only item' },
+    { name: 'first list item to paragraph', text: '- first\n- second', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'first', expected: 'first\n\n- second' },
+    { name: 'middle list item to paragraph', text: '- first\n- middle\n- last', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'middle', expected: '- first\n\nmiddle\n\n- last' },
+    { name: 'task with literal pipe table delimiter to paragraph', text: '- [ ] | Header |\n  | --- |', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'Header', expected: '| Header |\n\\| --- |' },
+    { name: 'task with multiline inline code containing table delimiter', text: '- [ ] `a | b\n  | --- |`', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'a | b', expected: '`a | b\n| --- |`' },
+    { name: 'task starting with fenced code info string', text: '- [ ] ```js', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'js', expected: '\\```js' },
+    { name: 'task starting with link reference definition', text: '- [ ] [name]: dest\n\n[name]: https://example.com', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'name', expected: '[name]\\: dest\n\n[name]: https://example.com' },
+    { name: 'list item when unrelated sibling has ambiguous ID', text: '- first\n- last ^dup\n\nOther ^dup', format: 'paragraph' as const, kind: 'list-item' as const, caretIn: 'first', expected: 'first\n\n- last ^dup\n\nOther ^dup' },
+  ])('dispatches reverse conversion ($name) with 3-step isolated undo/redo', ({ text, format, kind, caretIn, expected }) => {
+    const { view } = setup();
+    view.state = EditorState.create({ doc: text, extensions: [editorInfoField, history()] });
+    view.dispatch(view.state.update({ changes: { from: text.length, insert: '\n\nTail' }, selection: { anchor: text.indexOf(caretIn) } }));
+    const before = view.state.doc.toString();
+    const caret = view.state.selection.main.head;
+    const snapshot = parseSnapshot(before);
+    const block = snapshot.blocks.find(b => b.kind === kind && b.text.includes(caretIn))!;
+    const target = targetFor(view as unknown as EditorView, block, snapshot)!;
+    expect(dispatchPlan(view as unknown as EditorView, target, convert(block, format, snapshot, caret)!, format)).toBe('applied');
+    const converted = expected + '\n\nTail';
+    expect(view.state.doc.toString()).toBe(converted);
+    view.dispatch(view.state.update({ changes: { from: view.state.doc.length, insert: '!' } }));
+
+    expect(undo({ state: view.state, dispatch: tr => view.dispatch(tr) })).toBe(true);
+    expect(view.state.doc.toString()).toBe(converted);
+    expect(undo({ state: view.state, dispatch: tr => view.dispatch(tr) })).toBe(true);
+    expect(view.state.doc.toString()).toBe(before);
+    expect(view.state.selection.main.head).toBe(caret);
+    expect(redo({ state: view.state, dispatch: tr => view.dispatch(tr) })).toBe(true);
+    expect(view.state.doc.toString()).toBe(converted);
+  });
+
+  it('rejects a forged list-item to paragraph plan that alters inline code content', () => {
+    const { view } = setup();
+    const text = '- [ ] `a | b\n  | --- |`';
+    view.state = EditorState.create({ doc: text, extensions: [editorInfoField, history()] });
+    const snapshot = parseSnapshot(text);
+    const block = snapshot.blocks.find(b => b.kind === 'list-item')!;
+    const target = targetFor(view as unknown as EditorView, block, snapshot)!;
+    const forged = { edits: [{ from: block.from, to: block.to, insert: '`a | b\n\\| --- |`' }], cursor: 2 };
+    expect(() => dispatchPlan(view as unknown as EditorView, target, forged, 'paragraph')).toThrow('unsafe');
+  });
+
+  it('rejects converting a task whose multiline HTML attribute would be altered by table delimiter escaping', () => {
+    const { view } = setup();
+    const text = '- [ ] <span title="a | b\n  | --- |\n  ">text</span>';
+    view.state = EditorState.create({ doc: text, extensions: [editorInfoField, history()] });
+    const snapshot = parseSnapshot(text);
+    const block = snapshot.blocks.find(b => b.kind === 'list-item')!;
+    const target = targetFor(view as unknown as EditorView, block, snapshot)!;
+    expect(() => dispatchPlan(view as unknown as EditorView, target, convert(block, 'paragraph', snapshot)!, 'paragraph')).toThrow('unsafe');
+  });
 });

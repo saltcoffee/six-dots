@@ -8,6 +8,8 @@ import { translator } from './i18n';
 import { Controller, editorExtension } from './editor/controller';
 import { editable, rangeEditable, tableFocused } from './editor/context';
 import { conversionReason } from './domain/convert';
+import { duplicateReason } from './domain/block-ops';
+import { deleteTargetReason } from './editor/dispatch';
 import { extractionReason } from './domain/extract';
 import { siblingBlocks } from './domain/block';
 import { blockLinkReason } from './domain/block-link';
@@ -36,6 +38,8 @@ export default class SixDots extends Plugin {
       save: () => this.saveSettings(), refresh: () => this.controllers.forEach(controller => controller.refresh()) }));
     const commands = [
       ['open-block-actions', 'actions', (controller: Controller) => controller.openMenu(true)],
+      ['duplicate-block', 'duplicateBlock', (controller: Controller) => { const target = controller.current(); if (target) this.actions.duplicate(controller.view, target); }],
+      ['delete-block', 'deleteBlock', (controller: Controller) => { const target = controller.current(); if (target) this.actions.remove(controller.view, target); }],
       ['move-block-up', 'moveUp', (controller: Controller) => { const target = controller.current(); if (target) this.actions.move(controller.view, target, -1); }],
       ['move-block-down', 'moveDown', (controller: Controller) => { const target = controller.current(); if (target) this.actions.move(controller.view, target, 1); }],
       ['move-section-up', 'sectionMoveUp', (controller: Controller) => { const target = controller.current(); if (target) this.actions.moves.section(controller.view, target, -1); }],
@@ -62,6 +66,8 @@ export default class SixDots extends Plugin {
       if (controller.cache.snapshot) {
         const target = controller.peek();
         if (!target) return false;
+        if (id === 'duplicate-block' && (duplicateReason(target.block) || this.actions.folded(view, target.block))) return false;
+        if (id === 'delete-block' && (deleteTargetReason(target) || this.actions.folded(view, target.block))) return false;
         if (id === 'convert-to-task' && conversionReason(target.block, 'task')) return false;
         if (id === 'convert-to-callout' && (target.block.kind === 'callout' || conversionReason(target.block, `callout:${this.settings.callout}`))) return false;
         if (id === 'extract-block' && extractionReason(target.block)) return false;

@@ -2,6 +2,7 @@ import { Modal, Setting } from 'obsidian';
 import type { App } from 'obsidian';
 import type { Translate } from '../i18n';
 import { targetPath } from '../domain/extract';
+import { FolderSuggest } from './folder-suggest';
 
 export class ManagedModal extends Modal {
   constructor(app: App) { super(app); this.modalEl.classList.add('six-dots-modal'); }
@@ -39,6 +40,7 @@ export interface ExtractDialogError { message: string; retryable: boolean }
 export class ExtractModal extends ManagedModal {
   cancelled = false;
   private busy = false;
+  private suggest: FolderSuggest | null = null;
   constructor(app: App, private t: Translate, private data: ExtractDialogData,
     private submit: (name: string, folder: string, active: () => boolean) => Promise<ExtractDialogError | null>) { super(app); }
   onOpen(): void {
@@ -51,6 +53,11 @@ export class ExtractModal extends ManagedModal {
       try { destination.setText(`${this.t('destination')}: ${targetPath(this.data.folder, this.data.name)}`); }
       catch { destination.setText(this.t('badPath')); }
     };
+    const updateFolder = (value: string) => {
+      const trimmed = value.trim();
+      this.data.folder = trimmed === '/' ? '' : trimmed;
+      preview();
+    };
     const fields: HTMLInputElement[] = [];
     new Setting(this.contentEl).setName(this.t('fileName')).addText(control => {
       fields.push(control.inputEl); control.inputEl.setAttribute('aria-label', this.t('fileName'));
@@ -58,12 +65,15 @@ export class ExtractModal extends ManagedModal {
     });
     new Setting(this.contentEl).setName(this.t('folder')).setDesc(this.t('rootFolder') + ': /').addText(control => {
       fields.push(control.inputEl); control.inputEl.setAttribute('aria-label', this.t('folder'));
-      control.setValue(this.data.folder || '/').onChange(value => { this.data.folder = value.trim() === '/' ? '' : value.trim(); preview(); });
+      control.setValue(this.data.folder || '/').onChange(updateFolder);
+      this.suggest = new FolderSuggest(this.app, control.inputEl, updateFolder);
     });
     new Setting(this.contentEl).addButton(button => button.setButtonText(this.t('cancel')).onClick(() => this.close()))
       .addButton(button => button.setButtonText(this.t('extract')).setCta().onClick(async () => {
         if (this.busy) return;
-        this.busy = true; button.setDisabled(true).setButtonText(this.t('working'));
+        this.busy = true;
+        this.suggest?.close();
+        button.setDisabled(true).setButtonText(this.t('working'));
         fields.forEach(field => field.disabled = true);
         let error: ExtractDialogError | null;
         try { error = await this.submit(this.data.name, this.data.folder, () => !this.cancelled); }
@@ -77,5 +87,10 @@ export class ExtractModal extends ManagedModal {
       }));
     preview();
   }
-  onClose(): void { this.cancelled = true; super.onClose(); }
+  onClose(): void {
+    this.suggest?.close();
+    this.suggest = null;
+    this.cancelled = true;
+    super.onClose();
+  }
 }

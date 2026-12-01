@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1 - 2026-12-01
+
+- Group formatting choices into a dedicated **Turn into…** secondary menu built on public Obsidian `1.8.7` `Menu` APIs (`Menu` session handling across desktop, popout windows, mobile, Escape focus restoration, and unload/stale-target cancellation), while hiding **Turn into…** for fenced code blocks with or without attached IDs.
+- Add **Duplicate block** and **Delete block** to the block actions menu and command palette (`SixDots: Duplicate block`, `SixDots: Delete block`) for paragraphs, individual headings, list-item subtrees, quotes, callouts, and fenced code blocks.
+- Keep ordered lists renumbered across 9→10 / 10→9 width changes while preserving remaining sibling/child/list-level block IDs and ownership, clean up surrounding blank lines when deleting the sole body block (preserving frontmatter bytes) or sole nested/top-level list item, refuse duplicating blocks with IDs (`duplicateHasIds`), and reject duplicating or deleting folded headings.
+- Complete reverse format conversions: unwrap standard callouts (without custom titles, fold markers, leading blank quote lines, or bodies starting with another callout marker) to **Quote** or **Plain text** with `calloutUnwrapped` status announcements, and unwrap eligible top-level bullet or standard task items to **Plain text** with continuation deindentation, block-start escaping, and root-topology validation.
+- Add vault folder autocomplete (`FolderSuggest`) to both the extraction dialog destination field and the **Extraction folder** setting, including `/` for the vault root.
+- Unify expired and rejected move message dispatch across `block` (`changed`), `section` (`sectionExpired`), and `range` (`rangeExpired`) moves.
+
+Automated typecheck, lint, unit/regression tests, production build, and release metadata checks passed. Live Obsidian desktop (1.8.7+ and current desktop), mobile emulation/physical iOS & Android, Windows/Linux, assistive-technology, native IME, and paired A/B performance checks remain pending.
+
 ## 0.1.8 - 2026-11-20
 
 - Speed up multi-block and whole-section move preview construction by reading line numbers from the captured CodeMirror `Text` (`doc.lineAt`) instead of rescanning or splitting full document strings.

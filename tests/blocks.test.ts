@@ -135,12 +135,87 @@ describe('conversions', () => {
   it('preserves callout title, folding flag and body', () => {
     expect(formatted('> [!custom]- Title\n> body', 'callout:tip', 'callout')).toBe('> [!tip]- Title\n> body');
   });
+  it('unwraps standard callouts to quotes and plain text while rejecting unsafe headers or nested callout bodies', () => {
+    const simple = '> [!note]\n> First **bold**\n>\n> Second | col\n> | --- |';
+    const snapshot = parseSnapshot(simple);
+    const callout = snapshot.roots[0]!;
+    const asQuote = applyEdits(simple, convert(callout, 'quote', snapshot)!.edits);
+    expect(asQuote).toBe('> First **bold**\n>\n> Second | col\n> | --- |');
+    const asPara = applyEdits(simple, convert(callout, 'paragraph', snapshot)!.edits);
+    expect(asPara).toBe('First **bold**\n\nSecond | col\n\\| --- |');
+
+    expect(conversionReason(block('> [!note] Title\n> body', 'callout'), 'quote')).toBe('calloutHeader');
+    expect(conversionReason(block('> [!note]-\n> body', 'callout'), 'paragraph')).toBe('calloutHeader');
+    expect(conversionReason(block('> [!note]\n>\n> body', 'callout'), 'quote')).toBe('calloutHeader');
+    expect(conversionReason(block('> [!note]\r\n> body', 'callout'), 'quote')).toBe('calloutHeader');
+
+    const nestedCallout = block('> [!note]\n> [!tip]\n> body', 'callout');
+    expect(conversionReason(nestedCallout, 'quote')).toBe('calloutBodyHeader');
+    expect(conversionReason(nestedCallout, 'paragraph')).toBe('calloutBodyHeader');
+  });
+  it('returns unsupported for fenced code blocks even when an ID is attached', () => {
+    const code = block('```js\nconst a = 1;\n```\n\n^code-id', 'code');
+    expect(code.hasIds).toBe(true);
+    expect(conversionReason(code, 'paragraph')).toBe('unsupported');
+    expect(conversionReason(code, 'quote')).toBe('unsupported');
+  });
+  it('converts eligible top-level bullet and task items to plain text with proper deindentation, escaping and gaps', () => {
+    const unique = '- [x] # Escaped\n  second line\n  third line';
+    const uSnap = parseSnapshot(unique);
+    const uItem = uSnap.blocks.find(b => b.kind === 'list-item')!;
+    expect(applyEdits(unique, convert(uItem, 'paragraph', uSnap)!.edits)).toBe('\\# Escaped\nsecond line\nthird line');
+
+    const tight = '- first\n- [ ] # middle\n- last';
+    const firstSnap = parseSnapshot(tight);
+    expect(applyEdits(tight, convert(firstSnap.blocks.find(b => b.text === '- first')!, 'paragraph', firstSnap)!.edits)).toBe('first\n\n- [ ] # middle\n- last');
+    expect(applyEdits(tight, convert(firstSnap.blocks.find(b => b.text === '- [ ] # middle')!, 'paragraph', firstSnap)!.edits)).toBe('- first\n\n\\# middle\n\n- last');
+    expect(applyEdits(tight, convert(firstSnap.blocks.find(b => b.text === '- last')!, 'paragraph', firstSnap)!.edits)).toBe('- first\n- [ ] # middle\n\nlast');
+
+    const loose = '- first\n\n- second';
+    const looseSnap = parseSnapshot(loose);
+    expect(applyEdits(loose, convert(looseSnap.blocks.find(b => b.text === '- first')!, 'paragraph', looseSnap)!.edits)).toBe('first\n\n- second');
+  });
+  it('rejects ineligible list items from converting to plain text with specific reasons', () => {
+    const check = (text: string, snippet?: string) => {
+      const snapshot = parseSnapshot(text);
+      const item = snapshot.blocks.find(b => b.kind === 'list-item' && (!snippet || b.text.includes(snippet)))!;
+      return conversionReason(item, 'paragraph', snapshot);
+    };
+    expect(check('- # Child heading')).toBe('listItemChildren');
+    expect(check('- | a | b |\n  |---|---|\n  | 1 | 2 |')).toBe('listItemChildren');
+    expect(check('- parent\n  - child', 'parent')).toBe('listItemChildren');
+    expect(check('- p1\n\n  p2')).toBe('listItemChildren');
+    expect(check('- parent\n  - child', 'child')).toBe('nestedListItem');
+    expect(check('- ')).toBe('listItemEmpty');
+    expect(check('- [ ] ')).toBe('listItemEmpty');
+    expect(check('-\n  hello')).toBe('listItemEmpty');
+    expect(check('- [ ] \n  hello')).toBe('listItemEmpty');
+    expect(check('-\titem')).toBe('listItemIndent');
+    expect(check('- item\n\tcont')).toBe('listItemIndent');
+    expect(check('-   item\n  cont')).toBe('listItemIndent');
+    expect(check('- [-] custom')).toBe('customTask');
+    expect(check('- only\n\n^list-id')).toBe('hasIds');
+    expect(check('- first\n- second\n\n^list-id', 'first')).toBe('hasIds');
+    expect(check('- first\n- second\n\n^list-id', 'second')).toBe('hasIds');
+    expect(check('- first\n- second ^item-id', 'first')).toBeNull();
+    expect(check('- first\n- last ^dup\n\nOther ^dup', 'first')).toBeNull();
+    const ordered = parseSnapshot('1. ordered').blocks.find(b => b.kind === 'list-item')!;
+    expect(conversionReason(ordered, 'paragraph', parseSnapshot('1. ordered'))).toBe('unsupported');
+    const validSnap = parseSnapshot('- ok');
+    expect(conversionReason(validSnap.blocks.find(b => b.kind === 'list-item')!, 'paragraph')).toBe('unsafe');
+  });
   it.each([
     ['Hello world', 'h2', 'paragraph', 5, 8],
     ['## Hello world', 'paragraph', 'heading', 8, 5],
     ['first\nsecond', 'task', 'paragraph', 9, 17],
     ['Hello world', 'callout:note', 'paragraph', 5, 17],
     ['- [x] Hello world', 'bullet', 'list-item', 11, 7],
+    ['- first\n  second', 'paragraph', 'list-item', 12, 8],
+    ['- [x] # Title', 'paragraph', 'list-item', 10, 5],
+    ['> [!note]\n> body', 'quote', 'callout', 4, 0],
+    ['> [!note]\n> body', 'quote', 'callout', 14, 4],
+    ['> [!note]\n> body', 'paragraph', 'callout', 4, 0],
+    ['> [!note]\n> body', 'paragraph', 'callout', 14, 2],
   ] as const)('keeps the caret attached to body text when converting %s', (text, format, kind, caret, expected) => {
     const snapshot = parseSnapshot(text), source = block(text, kind);
     expect(convert(source, format, snapshot, caret)?.cursor).toBe(expected);

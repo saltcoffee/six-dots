@@ -1,12 +1,10 @@
 import { applyEdits, BlockError } from './block';
-import type { Block, Plan, Reason, Snapshot, Span } from './block';
+import type { Block, Piece, Plan, Reason, Snapshot, Span } from './block';
 import type { BlockRange, RangeResolution, RangeUnit } from './block-range';
 import { descendantCount, rangeReason, rangeTarget } from './block-range';
-import { numberingStart, renumberBlock, sameNumbering } from './list-numbering';
+import { lineEdits, numberingStart, renumberBlock, sameNumbering } from './list-numbering';
 
-/** A minimal edit inside one piece, in piece-local before-coordinates. */
-export interface LocalEdit extends Span { readonly insert: string }
-export interface Piece { readonly before: Span; readonly after: Span; readonly edits?: readonly LocalEdit[] }
+export type { Piece } from './block';
 export interface NumberingChange { readonly from: number; readonly before: number; readonly after: number }
 export interface RangeMove {
   readonly source: BlockRange;
@@ -28,31 +26,6 @@ function targetUnit(snapshot: Snapshot, block: Block): RangeUnit {
     parentFrom: block.parentFrom ?? null, owned: block.owned ?? [{ from: block.from, to: block.to }],
     descendantCount: descendantCount(snapshot, block),
   };
-}
-
-/**
- * Character edits between two equal-line-count renderings of one item. Renumbering only changes the
- * marker on the first line and leading indentation on continuations, so a per-line prefix/suffix
- * diff yields exact local position mapping. Unequal line counts fall back to one whole replacement.
- */
-function lineEdits(before: string, after: string): readonly LocalEdit[] | undefined {
-  if (before === after) return undefined;
-  const left = before.split('\n'), right = after.split('\n');
-  if (left.length !== right.length) return [{ from: 0, to: before.length, insert: after }];
-  const edits: LocalEdit[] = [];
-  let offset = 0;
-  for (let index = 0; index < left.length; index++) {
-    const a = left[index]!, b = right[index]!;
-    let prefix = 0;
-    while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
-    let suffix = 0;
-    while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
-    if (a.slice(prefix, a.length - suffix) !== b.slice(prefix, b.length - suffix)) {
-      edits.push({ from: offset + prefix, to: offset + a.length - suffix, insert: b.slice(prefix, b.length - suffix) });
-    }
-    offset += a.length + 1;
-  }
-  return edits.length ? edits : undefined;
 }
 
 interface Assembled { readonly replacement: string; readonly pieces: readonly Piece[]; readonly numbering: readonly NumberingChange[] }
